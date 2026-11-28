@@ -7,15 +7,16 @@ An Omarchy status bar widget that tracks local weather conditions and alerts you
 ## Features
 
 - **Foraging Index (0–100):** Evaluates local weather conditions using:
-  - 🌧️ **Precipitation:** Cumulative rainfall over the past 72 hours.
-  - 🌡️ **Temperature:** Optimal fungal growth window (10°C–18°C).
-  - 💧 **Moisture:** Relative humidity and dew point levels.
-  - 🍂 **Seasonality:** Weighted for northern hemisphere peak season (August–October).
-- **Status Bar Indicator:**
+  - 🌧️ **Lagged Precipitation & Soil Moisture:** 7-day lag-weighted rainfall (peaking 2–6 days after soaking rain) combined with Open-Meteo soil moisture (`3–9 cm`).
+  - 🌡️ **Soil & Air Temperature + Frost Detection:** Daily mean air temperature, `6 cm` soil temperature, and recent frost-kill penalties (`≤ 0°C` / `≤ -2°C`).
+  - 💧 **Moisture & Dew Point:** Relative humidity and dew-point spread (`temp - dew`).
+  - 🍂 **Hemisphere-Aware Seasonality:** Automatically adjusts peak autumn season for northern and southern hemispheres.
+  - 📅 **4-Day Forecast Outlook:** Projects upcoming foraging scores, warns before incoming frost, and highlights upcoming rain flushes.
+- **Status Bar Indicator & Popup Card:**
   - Dynamic status pills: `🍄 Prime`, `🍄 Good`, `🍄 Fair`, or `🍄 Low`.
   - Highlights active pill when conditions are favorable.
 - **Interactive:**
-  - **Left click:** Sends an Omarchy desktop notification with a breakdown of recent rainfall, temperature, humidity, and foraging advice.
+  - **Left click:** Opens a `PopupCard` with soil metrics, frost status, and a 4-day foraging forecast (plus Refresh and Notify buttons).
   - **Right click:** Forces an immediate weather data refresh.
 - **Location Aware:** Reads coordinates automatically from Omarchy weather settings (`~/.local/state/omarchy/settings/weather.json`), with fallback coordinates.
 - **IPC Support:** Control from terminal or scripts:

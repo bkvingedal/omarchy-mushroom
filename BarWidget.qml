@@ -13,6 +13,7 @@ BarWidget {
   property var mushroomData: null
   property bool showAlways: false
   property bool reactiveTheme: true
+  property bool popupOpen: false
   property string locationName: "Sandnes"
   property real latitude: 58.85244
   property real longitude: 5.73521
@@ -22,9 +23,19 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
+  function close() {
+    popupOpen = false
+  }
+
   Commons.Translations {
     id: strings
     directory: Qt.resolvedUrl("i18n")
+  }
+
+  component PlainText: Text {
+    textFormat: Text.PlainText
+    font.family: Style.font.family
+    color: Commons.Color.popups.text
   }
 
   function sanitizeText(value, maxLen) {
@@ -45,15 +56,38 @@ BarWidget {
     return strings.t("label." + key)
   }
 
+  function localizedOutlook(data) {
+    if (!data) return ""
+    var key = data.outlookKey || "dry"
+    if (key === "flushAhead") {
+      return strings.t("outlook.flushAhead").arg(Commons.I18n.formatNumber(data.upcomingRain, 1))
+    }
+    return strings.t("outlook." + key)
+  }
+
+  function formatDayShort(isoDate) {
+    if (!isoDate || isoDate.length < 10) return ""
+    var parts = isoDate.slice(0, 10).split("-")
+    var d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10))
+    return Qt.locale(Commons.I18n.formatLocale).toString(d, "ddd")
+  }
+
+  function levelAccent(levelKey) {
+    if (levelKey === "prime" || levelKey === "good") return Commons.Color.accent
+    if (levelKey === "fair") return Commons.Color.popups.text
+    return Qt.alpha(Commons.Color.popups.text, 0.6)
+  }
+
   function refresh() {
     if (!fetchProc.running) {
       fetchProc.command = [
-        "curl", "-fsS", "--max-time", "6", "--max-filesize", "131072",
+        "curl", "-fsS", "--max-time", "8", "--max-filesize", "262144",
         "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(String(root.latitude))
           + "&longitude=" + encodeURIComponent(String(root.longitude))
           + "&current=temperature_2m,relative_humidity_2m,dew_point_2m,precipitation"
-          + "&hourly=precipitation&past_hours=72&forecast_hours=0"
-          + "&timezone=auto"
+          + "&hourly=soil_temperature_6cm,soil_moisture_3_to_9cm"
+          + "&daily=precipitation_sum,temperature_2m_min,temperature_2m_max"
+          + "&past_days=7&forecast_days=5&timezone=auto"
       ]
       fetchProc.running = true
     }
@@ -116,17 +150,20 @@ BarWidget {
       .arg(localizedLevel(mushroomData))
       .arg(Commons.I18n.formatNumber(mushroomData.score))
 
-    var advice = mushroomData.alert
-      ? strings.t("notify.advice.prime")
-      : (mushroomData.score >= 30 ? strings.t("notify.advice.fair") : strings.t("notify.advice.dry"))
+    var soilLine = (mushroomData.soilTemp !== null && mushroomData.soilMoisture !== null)
+      ? (strings.t("notify.soilLine")
+           .arg(Commons.I18n.formatNumber(mushroomData.soilTemp, 1))
+           .arg(Commons.I18n.formatNumber(mushroomData.soilMoisture)) + "\n")
+      : ""
 
     var desc = strings.t("notify.body")
       .arg(sanitizeText(root.locationName, 64))
+      .arg(Commons.I18n.formatNumber(mushroomData.rain7d, 1))
       .arg(Commons.I18n.formatNumber(mushroomData.rain3d, 1))
       .arg(Commons.I18n.formatNumber(mushroomData.temp))
       .arg(Commons.I18n.formatNumber(mushroomData.rh))
       .arg(Commons.I18n.formatNumber(mushroomData.dew))
-      .arg(advice)
+      .arg(soilLine + localizedOutlook(mushroomData))
 
     notifyProc.command = ["omarchy-notification-send", "-g", "🍄", headline, desc]
     notifyProc.running = true
@@ -183,8 +220,8 @@ BarWidget {
         if (!raw) return
         try {
           var parsed = JSON.parse(raw)
-          root.mushroomData = MushroomModel.evaluateConditions(parsed)
-          console.log("bk.mushroom updated: score=" + root.mushroomData.score + " level=" + root.mushroomData.level)
+          root.mushroomData = MushroomModel.evaluateConditions(parsed, { latitude: root.latitude })
+          console.log("bk.mushroom updated: score=" + root.mushroomData.score + " level=" + root.mushroomData.level + " outlook=" + root.mushroomData.outlookKey)
           root.syncThemeWithConditions()
         } catch (e) {
           // Keep previous data
@@ -224,10 +261,11 @@ BarWidget {
       ? (strings.t("tooltip.summary")
            .arg(root.localizedLevel(root.mushroomData))
            .arg(Commons.I18n.formatNumber(root.mushroomData.score))
-           .arg(Commons.I18n.formatNumber(root.mushroomData.rain3d, 1))
+           .arg(Commons.I18n.formatNumber(root.mushroomData.rain7d, 1))
            .arg(Commons.I18n.formatNumber(root.mushroomData.rh))
            .arg(Commons.I18n.formatNumber(root.mushroomData.temp))
          + "\n"
+         + root.localizedOutlook(root.mushroomData) + "\n"
          + (root.reactiveTheme ? strings.t("tooltip.reactive") + "\n" : "")
          + strings.t("tooltip.actions"))
       : strings.t("tooltip.loading")
@@ -237,7 +275,252 @@ BarWidget {
       if (b === Qt.RightButton) {
         root.refresh()
       } else {
-        root.sendAlertNotification()
+        root.popupOpen = !root.popupOpen
+      }
+    }
+  }
+
+  PopupCard {
+    id: popup
+    anchorItem: root
+    bar: root.bar
+    owner: root
+    open: root.popupOpen
+    contentWidth: popup.fittedContentWidth(Style.space(320))
+    contentHeight: popup.fittedContentHeight(column.implicitHeight)
+
+    Column {
+      id: column
+      width: parent.width
+      spacing: Style.space(10)
+
+      // Header
+      Row {
+        width: parent.width
+        spacing: Style.space(8)
+
+        Column {
+          width: parent.width - badgeText.implicitWidth - Style.space(8)
+          spacing: Style.space(2)
+
+          PlainText {
+            text: strings.t("popup.title")
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+            elide: Text.ElideRight
+            width: parent.width
+          }
+
+          PlainText {
+            text: root.sanitizeText(root.locationName, 64)
+            font.pixelSize: Style.font.caption
+            color: Qt.alpha(Commons.Color.popups.text, 0.7)
+            elide: Text.ElideRight
+            width: parent.width
+          }
+        }
+
+        PlainText {
+          id: badgeText
+          anchors.verticalCenter: parent.verticalCenter
+          text: root.mushroomData
+            ? strings.t("popup.score")
+                .arg(root.localizedLevel(root.mushroomData))
+                .arg(Commons.I18n.formatNumber(root.mushroomData.score))
+            : "…"
+          font.pixelSize: Style.font.bodySmall
+          font.bold: true
+          color: root.mushroomData ? root.levelAccent(root.mushroomData.levelKey) : Commons.Color.popups.text
+        }
+      }
+
+      // Outlook banner
+      PlainText {
+        width: parent.width
+        visible: root.mushroomData !== null
+        text: root.localizedOutlook(root.mushroomData)
+        font.pixelSize: Style.font.bodySmall
+        wrapMode: Text.WordWrap
+        color: root.mushroomData && root.mushroomData.alert ? Commons.Color.accent : Commons.Color.popups.text
+      }
+
+      // Metrics grid
+      Column {
+        width: parent.width
+        visible: root.mushroomData !== null
+        spacing: Style.space(4)
+
+        Row {
+          width: parent.width
+          PlainText {
+            width: parent.width * 0.48
+            text: strings.t("popup.metric.rain")
+            font.pixelSize: Style.font.caption
+            color: Qt.alpha(Commons.Color.popups.text, 0.7)
+          }
+          PlainText {
+            width: parent.width * 0.52
+            horizontalAlignment: Text.AlignRight
+            text: root.mushroomData
+              ? strings.t("popup.metric.rainVal")
+                  .arg(Commons.I18n.formatNumber(root.mushroomData.rain7d, 1))
+                  .arg(Commons.I18n.formatNumber(root.mushroomData.rain3d, 1))
+              : ""
+            font.pixelSize: Style.font.caption
+          }
+        }
+
+        Row {
+          width: parent.width
+          PlainText {
+            width: parent.width * 0.48
+            text: strings.t("popup.metric.air")
+            font.pixelSize: Style.font.caption
+            color: Qt.alpha(Commons.Color.popups.text, 0.7)
+          }
+          PlainText {
+            width: parent.width * 0.52
+            horizontalAlignment: Text.AlignRight
+            text: root.mushroomData
+              ? strings.t("popup.metric.airVal")
+                  .arg(Commons.I18n.formatNumber(root.mushroomData.temp))
+                  .arg(Commons.I18n.formatNumber(root.mushroomData.rh))
+                  .arg(Commons.I18n.formatNumber(root.mushroomData.dew))
+              : ""
+            font.pixelSize: Style.font.caption
+          }
+        }
+
+        Row {
+          width: parent.width
+          visible: root.mushroomData && root.mushroomData.soilTemp !== null && root.mushroomData.soilMoisture !== null
+          PlainText {
+            width: parent.width * 0.48
+            text: strings.t("popup.metric.soil")
+            font.pixelSize: Style.font.caption
+            color: Qt.alpha(Commons.Color.popups.text, 0.7)
+          }
+          PlainText {
+            width: parent.width * 0.52
+            horizontalAlignment: Text.AlignRight
+            text: root.mushroomData && root.mushroomData.soilTemp !== null && root.mushroomData.soilMoisture !== null
+              ? strings.t("popup.metric.soilVal")
+                  .arg(Commons.I18n.formatNumber(root.mushroomData.soilTemp, 1))
+                  .arg(Commons.I18n.formatNumber(root.mushroomData.soilMoisture))
+              : ""
+            font.pixelSize: Style.font.caption
+          }
+        }
+
+        Row {
+          width: parent.width
+          visible: root.mushroomData && root.mushroomData.recentMinTemp !== null
+          PlainText {
+            width: parent.width * 0.48
+            text: strings.t("popup.metric.frost")
+            font.pixelSize: Style.font.caption
+            color: Qt.alpha(Commons.Color.popups.text, 0.7)
+          }
+          PlainText {
+            width: parent.width * 0.52
+            horizontalAlignment: Text.AlignRight
+            text: root.mushroomData && root.mushroomData.recentMinTemp !== null
+              ? strings.t("popup.metric.frostVal").arg(Commons.I18n.formatNumber(root.mushroomData.recentMinTemp, 1))
+              : ""
+            font.pixelSize: Style.font.caption
+            color: root.mushroomData && root.mushroomData.recentMinTemp <= 0 ? Commons.Color.urgent : Commons.Color.popups.text
+          }
+        }
+      }
+
+      // 4-Day Forecast
+      Column {
+        width: parent.width
+        visible: root.mushroomData && root.mushroomData.forecast && root.mushroomData.forecast.length > 0
+        spacing: Style.space(6)
+
+        Rectangle {
+          width: parent.width
+          height: 1
+          color: Qt.alpha(Commons.Color.popups.border, 0.35)
+        }
+
+        PlainText {
+          text: strings.t("popup.forecastTitle")
+          font.pixelSize: Style.font.caption
+          font.bold: true
+          color: Qt.alpha(Commons.Color.popups.text, 0.75)
+        }
+
+        Row {
+          width: parent.width
+          spacing: Style.space(4)
+
+          Repeater {
+            model: root.mushroomData && root.mushroomData.forecast ? root.mushroomData.forecast : []
+
+            delegate: Column {
+              required property var modelData
+              width: (column.width - Style.space(12)) / 4
+              spacing: Style.space(2)
+
+              PlainText {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: root.formatDayShort(modelData.date)
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
+
+              PlainText {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: strings.t("popup.forecastScore").arg(Commons.I18n.formatNumber(modelData.score))
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+                color: root.levelAccent(modelData.levelKey)
+              }
+
+              PlainText {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: strings.t("popup.forecastRain").arg(Commons.I18n.formatNumber(modelData.rain, 1))
+                font.pixelSize: Style.font.caption
+                color: Qt.alpha(Commons.Color.popups.text, 0.75)
+              }
+
+              PlainText {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: strings.t("popup.forecastTemps")
+                  .arg(Commons.I18n.formatNumber(modelData.tmin))
+                  .arg(Commons.I18n.formatNumber(modelData.tmax))
+                font.pixelSize: Style.font.caption
+                color: modelData.frost ? Commons.Color.urgent : Qt.alpha(Commons.Color.popups.text, 0.7)
+              }
+            }
+          }
+        }
+      }
+
+      // Footer actions
+      Row {
+        width: parent.width
+        spacing: Style.space(8)
+        layoutDirection: Qt.RightToLeft
+
+        Button {
+          text: strings.t("popup.refresh")
+          onClicked: root.refresh()
+        }
+
+        Button {
+          text: strings.t("popup.notify")
+          onClicked: {
+            root.sendAlertNotification()
+            root.popupOpen = false
+          }
+        }
       }
     }
   }
