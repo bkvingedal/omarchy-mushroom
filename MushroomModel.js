@@ -1,7 +1,7 @@
 // Evaluates mushroom foraging suitability score (0 - 100)
 function evaluateConditions(data) {
   if (!data || !data.current || (!data.hourly && !data.daily)) {
-    return { score: 0, level: "Unknown", label: "🍄 ?", alert: false, rain3d: 0, temp: 0, rh: 0, dew: 0 };
+    return { score: 0, levelKey: "unknown", level: "Unknown", label: "🍄 ?", alert: false, rain3d: 0, temp: 0, rh: 0, dew: 0 };
   }
 
   var cur = data.current;
@@ -56,25 +56,30 @@ function evaluateConditions(data) {
   var rawScore = (rainScore + tempScore + rhScore) * seasonFactor;
   var finalScore = Math.min(100, Math.round(rawScore));
 
+  var levelKey = "dry";
   var level = "Dry";
   var label = "🍄 Low";
   var alert = false;
 
   if (finalScore >= 65) {
+    levelKey = "prime";
     level = "Prime";
     label = "🍄 Prime";
     alert = true;
   } else if (finalScore >= 45) {
+    levelKey = "good";
     level = "Good";
     label = "🍄 Good";
     alert = true;
   } else if (finalScore >= 30) {
+    levelKey = "fair";
     level = "Fair";
     label = "🍄 Fair";
   }
 
   return {
     score: finalScore,
+    levelKey: levelKey,
     level: level,
     label: label,
     alert: alert,

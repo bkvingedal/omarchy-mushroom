@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "MushroomModel.js" as MushroomModel
 
@@ -11,6 +12,7 @@ BarWidget {
 
   property var mushroomData: null
   property bool showAlways: false
+  property bool reactiveTheme: true
   property string locationName: "Sandnes"
   property real latitude: 58.85244
   property real longitude: 5.73521
@@ -20,14 +22,33 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  Component.onCompleted: {
-    root.refresh()
+  Commons.Translations {
+    id: strings
+    directory: Qt.resolvedUrl("i18n")
+  }
+
+  function sanitizeText(value, maxLen) {
+    return String(value || "")
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/[<>]/g, "")
+      .trim()
+      .slice(0, maxLen || 64)
+  }
+
+  function localizedLevel(data) {
+    var key = data && data.levelKey ? data.levelKey : "unknown"
+    return strings.t("level." + key)
+  }
+
+  function localizedLabel(data) {
+    var key = data && data.levelKey ? data.levelKey : "unknown"
+    return strings.t("label." + key)
   }
 
   function refresh() {
     if (!fetchProc.running) {
       fetchProc.command = [
-        "curl", "-fsS", "--max-time", "6",
+        "curl", "-fsS", "--max-time", "6", "--max-filesize", "131072",
         "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(String(root.latitude))
           + "&longitude=" + encodeURIComponent(String(root.longitude))
           + "&current=temperature_2m,relative_humidity_2m,dew_point_2m,precipitation"
@@ -38,38 +59,77 @@ BarWidget {
     }
   }
 
+  function syncThemeWithConditions() {
+    if (!root.reactiveTheme || !root.mushroomData) return
+
+    var currentTheme = (themeFile.text() || "").trim().toLowerCase()
+    // Only react if the user is currently using a mushroom theme variant
+    if (currentTheme.indexOf("mushroom") !== 0) {
+      return
+    }
+
+    var targetTheme = "mushroom-fair"
+    if (root.mushroomData.score >= 45 || root.mushroomData.alert) {
+      targetTheme = "mushroom-prime"
+    } else if (root.mushroomData.score < 30) {
+      targetTheme = "mushroom-dry"
+    } else {
+      targetTheme = "mushroom-fair"
+    }
+
+    if (currentTheme !== targetTheme && !themeSwitchProc.running) {
+      console.log("bk.mushroom: Condition changed to " + root.mushroomData.level + " (" + root.mushroomData.score + "/100). Switching theme: " + currentTheme + " -> " + targetTheme)
+      themeSwitchProc.command = ["omarchy-theme-set", targetTheme]
+      themeSwitchProc.running = true
+    }
+  }
+
   function updateLocationFromJson(raw) {
     try {
       if (!raw) return
       var obj = JSON.parse(raw)
-      if (obj.name) root.locationName = obj.name
-      if (!isNaN(parseFloat(obj.latitude))) root.latitude = parseFloat(obj.latitude)
-      if (!isNaN(parseFloat(obj.longitude))) root.longitude = parseFloat(obj.longitude)
+      var cleanName = sanitizeText(obj.name, 64)
+      if (cleanName) root.locationName = cleanName
+      var lat = parseFloat(obj.latitude)
+      var lon = parseFloat(obj.longitude)
+      if (!isNaN(lat) && lat >= -90 && lat <= 90) root.latitude = lat
+      if (!isNaN(lon) && lon >= -180 && lon <= 180) root.longitude = lon
     } catch (e) {
       // Keep defaults
     }
   }
 
   function sendAlertNotification() {
+    if (notifyProc.running) return
+
     if (!mushroomData) {
-      if (root.bar) root.bar.run("omarchy-notification-send -g '🍄' 'Mushroom Alert' 'Fetching latest weather conditions...'")
+      notifyProc.command = [
+        "omarchy-notification-send", "-g", "🍄",
+        strings.t("notify.loadingTitle"),
+        strings.t("notify.loadingBody")
+      ]
+      notifyProc.running = true
       return
     }
 
-    var headline = "Mushroom Outlook: " + mushroomData.level + " (" + mushroomData.score + "/100)"
+    var headline = strings.t("notify.headline")
+      .arg(localizedLevel(mushroomData))
+      .arg(Commons.I18n.formatNumber(mushroomData.score))
+
     var advice = mushroomData.alert
-      ? "⭐ Ideal conditions for chanterelles & autumn fungi!"
-      : (mushroomData.score >= 30 ? "🌿 Conditions are fair; keep an eye on upcoming rain." : "🍂 Dry conditions for mushroom growth.")
+      ? strings.t("notify.advice.prime")
+      : (mushroomData.score >= 30 ? strings.t("notify.advice.fair") : strings.t("notify.advice.dry"))
 
-    var desc = "📍 " + root.locationName + "\n"
-             + "🌧️ Rain (72h): " + mushroomData.rain3d + " mm\n"
-             + "🌡️ Temp: " + mushroomData.temp + "°C · RH: " + mushroomData.rh + "% · Dew: " + mushroomData.dew + "°C\n"
-             + advice
+    var desc = strings.t("notify.body")
+      .arg(sanitizeText(root.locationName, 64))
+      .arg(Commons.I18n.formatNumber(mushroomData.rain3d, 1))
+      .arg(Commons.I18n.formatNumber(mushroomData.temp))
+      .arg(Commons.I18n.formatNumber(mushroomData.rh))
+      .arg(Commons.I18n.formatNumber(mushroomData.dew))
+      .arg(advice)
 
-    var cmd = "omarchy-notification-send -g '🍄' '" + headline.replace(/'/g, "") + "' '" + desc.replace(/'/g, "") + "'"
-    if (root.bar) {
-      root.bar.run(cmd)
-    }
+    notifyProc.command = ["omarchy-notification-send", "-g", "🍄", headline, desc]
+    notifyProc.running = true
   }
 
   IpcHandler {
@@ -81,6 +141,22 @@ BarWidget {
 
     function notify(): void {
       root.sendAlertNotification()
+    }
+
+    function syncTheme(): void {
+      root.syncThemeWithConditions()
+    }
+  }
+
+  property FileView themeFile: FileView {
+    path: Quickshell.env("HOME") + "/.local/state/omarchy/current/theme.name"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      if (root.mushroomData) {
+        root.syncThemeWithConditions()
+      }
     }
   }
 
@@ -109,6 +185,7 @@ BarWidget {
           var parsed = JSON.parse(raw)
           root.mushroomData = MushroomModel.evaluateConditions(parsed)
           console.log("bk.mushroom updated: score=" + root.mushroomData.score + " level=" + root.mushroomData.level)
+          root.syncThemeWithConditions()
         } catch (e) {
           // Keep previous data
         }
@@ -116,12 +193,22 @@ BarWidget {
     }
   }
 
-  // Auto-refresh every 30 minutes
+  Process {
+    id: themeSwitchProc
+    onExited: function(exitCode, exitStatus) {
+      if (themeFile) themeFile.reload()
+    }
+  }
+
+  Process {
+    id: notifyProc
+  }
+
+  // Auto-refresh every 30 minutes (initial fetch is driven by locationFile)
   Timer {
     interval: 1800000
     running: true
     repeat: true
-    triggeredOnStart: true
     onTriggered: root.refresh()
   }
 
@@ -129,15 +216,21 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.mushroomData ? root.mushroomData.label : "🍄"
+    text: root.mushroomData ? root.localizedLabel(root.mushroomData) : "🍄"
     active: root.mushroomData ? root.mushroomData.alert : false
     horizontalMargin: 8.75
     verticalPadding: 8.75
     tooltipText: root.mushroomData
-      ? ("Mushroom Foraging: " + root.mushroomData.level + " (" + root.mushroomData.score + "/100)\n"
-         + "Rain 72h: " + root.mushroomData.rain3d + "mm | RH: " + root.mushroomData.rh + "% | Temp: " + root.mushroomData.temp + "°C\n"
-         + "Click for details | Right-click to refresh")
-      : "Mushroom Alert: Checking conditions..."
+      ? (strings.t("tooltip.summary")
+           .arg(root.localizedLevel(root.mushroomData))
+           .arg(Commons.I18n.formatNumber(root.mushroomData.score))
+           .arg(Commons.I18n.formatNumber(root.mushroomData.rain3d, 1))
+           .arg(Commons.I18n.formatNumber(root.mushroomData.rh))
+           .arg(Commons.I18n.formatNumber(root.mushroomData.temp))
+         + "\n"
+         + (root.reactiveTheme ? strings.t("tooltip.reactive") + "\n" : "")
+         + strings.t("tooltip.actions"))
+      : strings.t("tooltip.loading")
 
     onPressed: function(b) {
       if (!root.bar) return

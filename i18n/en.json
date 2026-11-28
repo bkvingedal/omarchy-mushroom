@@ -1,0 +1,23 @@
+{
+  "level.prime": "Prime",
+  "level.good": "Good",
+  "level.fair": "Fair",
+  "level.dry": "Dry",
+  "level.unknown": "Unknown",
+  "label.prime": "🍄 Prime",
+  "label.good": "🍄 Good",
+  "label.fair": "🍄 Fair",
+  "label.dry": "🍄 Low",
+  "label.unknown": "🍄 ?",
+  "notify.loadingTitle": "Mushroom Alert",
+  "notify.loadingBody": "Fetching latest weather conditions...",
+  "notify.headline": "Mushroom Outlook: %1 (%2/100)",
+  "notify.advice.prime": "⭐ Ideal conditions for chanterelles & autumn fungi!",
+  "notify.advice.fair": "🌿 Conditions are fair; keep an eye on upcoming rain.",
+  "notify.advice.dry": "🍂 Dry conditions for mushroom growth.",
+  "notify.body": "📍 %1\n🌧️ Rain (72h): %2 mm\n🌡️ Temp: %3°C · RH: %4% · Dew: %5°C\n%6",
+  "tooltip.loading": "Mushroom Alert: Checking conditions...",
+  "tooltip.summary": "Mushroom Foraging: %1 (%2/100)\nRain 72h: %3mm | RH: %4% | Temp: %5°C",
+  "tooltip.reactive": "🎨 Reactive theme active",
+  "tooltip.actions": "Click for details | Right-click to refresh"
+}

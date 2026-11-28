@@ -22,7 +22,12 @@ An Omarchy status bar widget that tracks local weather conditions and alerts you
   ```bash
   omarchy-shell emit bk.mushroom refresh
   omarchy-shell emit bk.mushroom notify
+  omarchy-shell emit bk.mushroom syncTheme
   ```
+- **Reactive Mushroom Themes:** When any `mushroom*` theme is active (`Mushroom`, `Mushroom Prime`, `Mushroom Fair`, or `Mushroom Dry`), the widget automatically adapts your entire desktop environment (wallpaper, accents, terminals, borders) to match local foraging conditions:
+  - `🍄 Prime` / `🍄 Good` (Score ≥ 45) → `mushroom-prime` (Rich humus, vibrant chanterelle gold accents & bloom wallpaper)
+  - `🍄 Fair` (Score 30–44) → `mushroom-fair` (Dew-soaked moss, misty pine wallpaper & cool lichen accents)
+  - `🍄 Low` / Dry (Score < 30) → `mushroom-dry` (Dormant forest bed, warm bark & desiccated pine needle tones)
 
 ## Installation
 
