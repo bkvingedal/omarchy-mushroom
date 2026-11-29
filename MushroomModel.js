@@ -1,4 +1,7 @@
-// Evaluates mushroom foraging suitability score (0 - 100) and multi-day outlook
+// Evaluates mushroom foraging suitability score (0 - 100) across seasonal guilds:
+// - autumn:     Chanterelles, Porcini, Boletes (warm soil, frost-sensitive)
+// - lateAutumn: Funnel Chanterelles (Traktkantarell), Hedgehog (cool damp woods, light-frost tolerant)
+// - winter:     Velvet Shank (Vintersopp), Winter Oyster, Wood Ear (deadwood, freeze-thaw triggered)
 
 function clamp(val, min, max) {
   return Math.max(min, Math.min(max, val));
@@ -27,13 +30,12 @@ function findTodayIndex(daily, current) {
       if (daily.time[i] === todayStr) return i;
     }
   }
-  // Default when past_days=7 & forecast_days=5 (12 entries -> index 7)
   if (daily.time.length >= 8) return 7;
   return daily.time.length - 1;
 }
 
 // Lag-weighted precipitation over [dayIdx-7 .. dayIdx].
-// Mycelium typically fruits 2-6 days after soaking rain.
+// Soil mycelium typically fruits 2-6 days after soaking rain.
 function effectiveDailyRain(precipArr, dayIdx) {
   if (!Array.isArray(precipArr) || dayIdx < 0) return 0;
   var weights = [0.35, 0.70, 1.00, 1.15, 1.15, 1.00, 0.75, 0.45];
@@ -73,6 +75,14 @@ function minRange(arr, startIdx, endIdx) {
   return minVal;
 }
 
+function effectiveMonth(dateObj, latitude) {
+  var month = dateObj.getMonth(); // 0=Jan .. 11=Dec
+  if (latitude !== null && latitude !== undefined && latitude < 0) {
+    month = (month + 6) % 12;
+  }
+  return month;
+}
+
 function scoreEffectiveRain(effRain, soilMoisture) {
   var rainPts = 0;
   if (effRain >= 28) rainPts = 35;
@@ -88,25 +98,7 @@ function scoreEffectiveRain(effRain, soilMoisture) {
     else if (soilMoisture >= 0.16) soilPts = 4;
     return rainPts + soilPts;
   }
-  // Scale to 0-45 when soil moisture is unavailable
   return Math.round((rainPts / 35) * 45);
-}
-
-function scoreTemperature(airTemp, soilTemp) {
-  var airPts = 0;
-  if (airTemp >= 10 && airTemp <= 18) airPts = 20;
-  else if (airTemp >= 7 && airTemp <= 21) airPts = 14;
-  else if (airTemp >= 4 && airTemp <= 24) airPts = 7;
-
-  if (soilTemp !== null && soilTemp !== undefined && !isNaN(soilTemp)) {
-    var soilPts = 0;
-    if (soilTemp >= 9 && soilTemp <= 16) soilPts = 10;
-    else if (soilTemp >= 6 && soilTemp <= 19) soilPts = 6;
-    else if (soilTemp >= 4 && soilTemp <= 22) soilPts = 2;
-    return airPts + soilPts;
-  }
-  // Scale to 0-30 when soil temperature is unavailable
-  return Math.round((airPts / 20) * 30);
 }
 
 function scoreHumidityAndDew(rh, temp, dew) {
@@ -124,15 +116,143 @@ function scoreHumidityAndDew(rh, temp, dew) {
   return rhPts + dewPts;
 }
 
-function computeSeasonFactor(dateObj, latitude) {
-  var month = dateObj.getMonth(); // 0=Jan .. 11=Dec
-  if (latitude !== null && latitude !== undefined && latitude < 0) {
-    month = (month + 6) % 12;
+// --- Guild 1: Autumn (Chanterelles, Porcini, Boletes) ---
+function scoreAutumnGuild(p) {
+  var season = 0.20;
+  if (p.month >= 7 && p.month <= 9) season = 1.0;        // Aug-Oct
+  else if (p.month === 6 || p.month === 10) season = 0.75; // Jul, Nov
+  else if (p.month >= 3 && p.month <= 5) season = 0.45;  // Spring
+
+  var airPts = 0;
+  if (p.meanTemp >= 10 && p.meanTemp <= 18) airPts = 20;
+  else if (p.meanTemp >= 7 && p.meanTemp <= 21) airPts = 14;
+  else if (p.meanTemp >= 4 && p.meanTemp <= 24) airPts = 7;
+
+  var tempScore = 0;
+  if (p.soilTemp !== null && !isNaN(p.soilTemp)) {
+    var soilPts = 0;
+    if (p.soilTemp >= 9 && p.soilTemp <= 16) soilPts = 10;
+    else if (p.soilTemp >= 6 && p.soilTemp <= 19) soilPts = 6;
+    else if (p.soilTemp >= 4 && p.soilTemp <= 22) soilPts = 2;
+    tempScore = airPts + soilPts;
+  } else {
+    tempScore = Math.round((airPts / 20) * 30);
   }
-  if (month >= 7 && month <= 9) return 1.0;       // Peak autumn (Aug-Oct NH / Feb-Apr SH)
-  if (month === 6 || month === 10) return 0.75;   // Shoulder (Jul, Nov)
-  if (month >= 3 && month <= 5) return 0.45;      // Spring (Apr-Jun)
-  return 0.25;                                    // Winter (Dec-Mar)
+
+  var frostFactor = 1.0;
+  if (p.recentMinTemp !== null) {
+    if (p.recentMinTemp <= -2.0) frostFactor = 0.20;
+    else if (p.recentMinTemp <= 0.0) frostFactor = 0.60;
+  }
+  if (p.soilTemp !== null && p.soilTemp < 3.5) {
+    frostFactor = Math.min(frostFactor, 0.30);
+  }
+
+  return clamp(Math.round((p.rainScore + tempScore + p.humScore) * season * frostFactor), 0, 100);
+}
+
+// --- Guild 2: Late Autumn (Funnel Chanterelles / Traktkantarell, Hedgehog) ---
+function scoreLateAutumnGuild(p) {
+  var season = 0.15;
+  if (p.month >= 8 && p.month <= 10) season = 1.0;       // Sep-Nov
+  else if (p.month === 11) season = 0.85;                // Dec
+  else if (p.month === 7 || p.month === 0) season = 0.50; // Aug, mild Jan
+
+  var airPts = 0;
+  if (p.meanTemp >= 4 && p.meanTemp <= 11) airPts = 20;
+  else if (p.meanTemp >= 2 && p.meanTemp <= 14) airPts = 14;
+  else if (p.meanTemp >= 0.5 && p.meanTemp <= 17) airPts = 7;
+
+  var tempScore = 0;
+  if (p.soilTemp !== null && !isNaN(p.soilTemp)) {
+    var soilPts = 0;
+    if (p.soilTemp >= 4 && p.soilTemp <= 11) soilPts = 10;
+    else if (p.soilTemp >= 2 && p.soilTemp <= 14) soilPts = 6;
+    else if (p.soilTemp >= 1 && p.soilTemp <= 17) soilPts = 2;
+    tempScore = airPts + soilPts;
+  } else {
+    tempScore = Math.round((airPts / 20) * 30);
+  }
+
+  // Tolerates light frost; only suppressed by hard freeze or sub-zero day
+  var frostFactor = 1.0;
+  if (p.tmax <= 0.0) {
+    frostFactor = 0.25;
+  } else if (p.recentMinTemp !== null) {
+    if (p.recentMinTemp <= -6.0) frostFactor = 0.40;
+    else if (p.recentMinTemp <= -3.0) frostFactor = 0.70;
+  }
+  if (p.soilTemp !== null && p.soilTemp < 1.5) {
+    frostFactor = Math.min(frostFactor, 0.45);
+  }
+
+  return clamp(Math.round((p.rainScore + tempScore + p.humScore) * season * frostFactor), 0, 100);
+}
+
+// --- Guild 3: Winter (Velvet Shank / Vintersopp, Winter Oyster, Wood Ear) ---
+// Wood-inhabiting fungi: do not rely on warm soil; triggered by cold shock / frost followed by a damp thaw.
+function scoreWinterGuild(p) {
+  var season = 0.10;
+  if (p.month === 10 || p.month === 11 || p.month === 0 || p.month === 1) season = 1.0; // Nov-Feb
+  else if (p.month === 9 || p.month === 2) season = 0.75; // Oct, Mar
+  else if (p.month === 3) season = 0.40;                  // Apr
+
+  // Must be thawing / above freezing during the day to actively fruit
+  if (p.tmax <= 0.5) {
+    return clamp(Math.round(12 * season), 0, 100);
+  }
+
+  var tempPts = 0;
+  if (p.meanTemp >= 1.5 && p.meanTemp <= 8.5) tempPts = 28;
+  else if (p.meanTemp >= 0.0 && p.meanTemp <= 11.5) tempPts = 20;
+  else if (p.meanTemp > 11.5 && p.meanTemp <= 14.5) tempPts = 10;
+
+  // Wood retains moisture from recent rain + ambient humidity
+  var woodRainPts = 0;
+  var rainRef = Math.max(p.rain7d, p.effRain);
+  if (rainRef >= 20) woodRainPts = 32;
+  else if (rainRef >= 10) woodRainPts = 26;
+  else if (rainRef >= 4) woodRainPts = 18;
+  else if (rainRef >= 1) woodRainPts = 10;
+  else if (p.soilMoisture !== null && p.soilMoisture >= 0.30) woodRainPts = 14;
+
+  // Cold-shock / freeze-thaw trigger bonus (up to +15 pts)
+  var coldTriggerPts = 0;
+  if (p.recentMinTemp !== null && p.recentMinTemp <= 0.5 && p.tmax >= 2.0) {
+    coldTriggerPts = 15;
+  } else if (p.recentMinTemp !== null && p.recentMinTemp <= 3.0) {
+    coldTriggerPts = 8;
+  }
+
+  return clamp(Math.round((woodRainPts + tempPts + p.humScore + coldTriggerPts) * season), 0, 100);
+}
+
+function evaluateGuildsForDay(p) {
+  var autumn = scoreAutumnGuild(p);
+  var lateAutumn = scoreLateAutumnGuild(p);
+  var winter = scoreWinterGuild(p);
+
+  var activeGuild = "autumn";
+  var bestScore = autumn;
+
+  if (lateAutumn > bestScore) {
+    bestScore = lateAutumn;
+    activeGuild = "lateAutumn";
+  }
+  if (winter > bestScore) {
+    bestScore = winter;
+    activeGuild = "winter";
+  }
+
+  return {
+    score: bestScore,
+    activeGuild: activeGuild,
+    guilds: {
+      autumn: autumn,
+      lateAutumn: lateAutumn,
+      winter: winter
+    }
+  };
 }
 
 function classifyScore(score) {
@@ -158,6 +278,8 @@ function evaluateConditions(data, options) {
       level: "Unknown",
       label: "🍄 ?",
       alert: false,
+      activeGuild: "autumn",
+      guilds: { autumn: 0, lateAutumn: 0, winter: 0 },
       rain3d: 0,
       rain7d: 0,
       temp: 0,
@@ -189,7 +311,6 @@ function evaluateConditions(data, options) {
 
   var todayIdx = findTodayIndex(daily, cur);
 
-  // Rainfall metrics
   var rain3d = 0;
   var rain7d = 0;
   var effRain = 0;
@@ -204,11 +325,9 @@ function evaluateConditions(data, options) {
     effRain = rain3d;
   }
 
-  // Soil metrics (optional)
   var soilTemp = hourly ? lastValidNumber(hourly.soil_temperature_6cm) : null;
   var soilMoisture = hourly ? lastValidNumber(hourly.soil_moisture_3_to_9cm) : null;
 
-  // Air temperature, humidity, dew point
   var curTemp = parseFloat(cur.temperature_2m);
   if (isNaN(curTemp)) curTemp = 0;
   var rh = parseFloat(cur.relative_humidity_2m);
@@ -217,46 +336,51 @@ function evaluateConditions(data, options) {
     ? parseFloat(cur.dew_point_2m)
     : (curTemp - ((100 - rh) / 5));
 
-  // Prefer daily mean temp for stability across time of day
   var scoringAirTemp = curTemp;
+  var todayMax = curTemp;
   if (daily && Array.isArray(daily.temperature_2m_min) && Array.isArray(daily.temperature_2m_max) && todayIdx >= 0) {
     var tMinToday = parseFloat(daily.temperature_2m_min[todayIdx]);
     var tMaxToday = parseFloat(daily.temperature_2m_max[todayIdx]);
     if (!isNaN(tMinToday) && !isNaN(tMaxToday)) {
       scoringAirTemp = (tMinToday + tMaxToday) / 2;
+      todayMax = tMaxToday;
     }
   }
 
-  // Recent frost-kill check over past 4 days
   var recentMinTemp = (daily && Array.isArray(daily.temperature_2m_min) && todayIdx >= 0)
-    ? minRange(daily.temperature_2m_min, todayIdx - 3, todayIdx)
+    ? minRange(daily.temperature_2m_min, todayIdx - 4, todayIdx)
     : null;
 
   var frostStatus = "none";
-  var frostFactor = 1.0;
   if (recentMinTemp !== null) {
-    if (recentMinTemp <= -2.0) {
-      frostStatus = "hard";
-      frostFactor = 0.25;
-    } else if (recentMinTemp <= 0.0) {
-      frostStatus = "light";
-      frostFactor = 0.65;
-    }
+    if (recentMinTemp <= -2.0) frostStatus = "hard";
+    else if (recentMinTemp <= 0.0) frostStatus = "light";
   }
-  if (soilTemp !== null && soilTemp < 3.5) {
-    frostFactor = Math.min(frostFactor, 0.35);
-    if (frostStatus === "none") frostStatus = "coldSoil";
+  if (frostStatus === "none" && soilTemp !== null && soilTemp < 3.5) {
+    frostStatus = "coldSoil";
   }
 
-  var seasonFactor = computeSeasonFactor(nowDate, latitude);
   var rainScore = scoreEffectiveRain(effRain, soilMoisture);
-  var tempScore = scoreTemperature(scoringAirTemp, soilTemp);
   var humScore = scoreHumidityAndDew(rh, curTemp, dew);
 
-  var finalScore = clamp(Math.round((rainScore + tempScore + humScore) * seasonFactor * frostFactor), 0, 100);
+  var todayEval = evaluateGuildsForDay({
+    month: effectiveMonth(nowDate, latitude),
+    meanTemp: scoringAirTemp,
+    tmax: todayMax,
+    soilTemp: soilTemp,
+    soilMoisture: soilMoisture,
+    recentMinTemp: recentMinTemp,
+    rain7d: rain7d,
+    effRain: effRain,
+    rainScore: rainScore,
+    humScore: humScore
+  });
+
+  var finalScore = todayEval.score;
+  var activeGuild = todayEval.activeGuild;
   var cls = classifyScore(finalScore);
 
-  // Build multi-day forecast (up to 4 future days)
+  // Build 4-day forecast across all guilds
   var forecast = [];
   var upcomingRain = 0;
   var nextFrostDay = null;
@@ -274,57 +398,63 @@ function evaluateConditions(data, options) {
 
       var fDate = parseDateSafe(daily.time[d], nowDate);
       var fEffRain = effectiveDailyRain(daily.precipitation_sum, d);
+      var fRain7d = sumRange(daily.precipitation_sum, d - 6, d);
       var fMeanTemp = (fMin + fMax) / 2;
-      var fRecentMin = minRange(daily.temperature_2m_min, d - 3, d);
-      var fFrostFactor = 1.0;
-      if (fRecentMin !== null) {
-        if (fRecentMin <= -2.0) fFrostFactor = 0.25;
-        else if (fRecentMin <= 0.0) fFrostFactor = 0.65;
-      }
-
-      // Estimate soil temp drift slightly toward forecast air mean
+      var fRecentMin = minRange(daily.temperature_2m_min, d - 4, d);
       var fSoilTemp = soilTemp !== null ? (soilTemp * 0.6 + fMeanTemp * 0.4) : null;
-      if (fSoilTemp !== null && fSoilTemp < 3.5) {
-        fFrostFactor = Math.min(fFrostFactor, 0.35);
-      }
 
       var fRainScore = scoreEffectiveRain(fEffRain, soilMoisture);
-      var fTempScore = scoreTemperature(fMeanTemp, fSoilTemp);
       var fHumScore = fRain >= 2 ? 19 : (fEffRain >= 10 ? 15 : 10);
-      var fSeason = computeSeasonFactor(fDate, latitude);
-      var fScore = clamp(Math.round((fRainScore + fTempScore + fHumScore) * fSeason * fFrostFactor), 0, 100);
-      var fCls = classifyScore(fScore);
-      var hasFrost = fMin <= 0.0;
 
-      if (hasFrost && nextFrostDay === null) {
-        nextFrostDay = daily.time[d];
-      }
+      var fEval = evaluateGuildsForDay({
+        month: effectiveMonth(fDate, latitude),
+        meanTemp: fMeanTemp,
+        tmax: fMax,
+        soilTemp: fSoilTemp,
+        soilMoisture: soilMoisture,
+        recentMinTemp: fRecentMin,
+        rain7d: fRain7d,
+        effRain: fEffRain,
+        rainScore: fRainScore,
+        humScore: fHumScore
+      });
+
+      var fCls = classifyScore(fEval.score);
+      var hasFrost = fMin <= 0.0;
+      if (hasFrost && nextFrostDay === null) nextFrostDay = daily.time[d];
 
       forecast.push({
         date: daily.time[d],
         rain: round1(fRain),
         tmin: Math.round(fMin),
         tmax: Math.round(fMax),
-        score: fScore,
+        score: fEval.score,
         levelKey: fCls.levelKey,
+        activeGuild: fEval.activeGuild,
         frost: hasFrost
       });
     }
   }
   upcomingRain = round1(upcomingRain);
 
-  // Choose outlook/advice key
+  // Guild-aware outlook key
   var outlookKey = "dry";
-  if (cls.alert && nextFrostDay !== null) {
+  if (cls.alert && activeGuild === "autumn" && nextFrostDay !== null) {
     outlookKey = "frostWarning";
-  } else if (frostStatus === "hard" || frostStatus === "coldSoil") {
-    outlookKey = "hardFrost";
+  } else if (cls.alert && activeGuild === "winter") {
+    outlookKey = "winterThaw";
+  } else if (cls.alert && activeGuild === "lateAutumn") {
+    outlookKey = "lateAutumnPrime";
   } else if (cls.alert) {
     outlookKey = "prime";
-  } else if (upcomingRain >= 15 && frostStatus === "none" && (soilTemp === null || soilTemp >= 5)) {
+  } else if (todayMax <= 0.5) {
+    outlookKey = "hardFrost";
+  } else if (upcomingRain >= 15 && todayMax >= 2.0) {
     outlookKey = "flushAhead";
   } else if (finalScore >= 30) {
     outlookKey = "fair";
+  } else if (frostStatus === "hard" || frostStatus === "coldSoil") {
+    outlookKey = "hardFrost";
   }
 
   return {
@@ -333,6 +463,8 @@ function evaluateConditions(data, options) {
     level: cls.level,
     label: cls.label,
     alert: cls.alert,
+    activeGuild: activeGuild,
+    guilds: todayEval.guilds,
     rain3d: rain3d,
     rain7d: rain7d,
     temp: Math.round(curTemp),

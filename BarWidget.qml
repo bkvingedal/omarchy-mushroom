@@ -56,6 +56,16 @@ BarWidget {
     return strings.t("label." + key)
   }
 
+  function localizedGuild(guildKey) {
+    var key = guildKey || "autumn"
+    return strings.t("guild." + key)
+  }
+
+  function localizedGuildSpecies(guildKey) {
+    var key = guildKey || "autumn"
+    return strings.t("guild.species." + key)
+  }
+
   function localizedOutlook(data) {
     if (!data) return ""
     var key = data.outlookKey || "dry"
@@ -76,6 +86,12 @@ BarWidget {
     if (levelKey === "prime" || levelKey === "good") return Commons.Color.accent
     if (levelKey === "fair") return Commons.Color.popups.text
     return Qt.alpha(Commons.Color.popups.text, 0.6)
+  }
+
+  function scoreAccent(score) {
+    if (score >= 45) return Commons.Color.accent
+    if (score >= 30) return Commons.Color.popups.text
+    return Qt.alpha(Commons.Color.popups.text, 0.55)
   }
 
   function refresh() {
@@ -158,6 +174,7 @@ BarWidget {
 
     var desc = strings.t("notify.body")
       .arg(sanitizeText(root.locationName, 64))
+      .arg(localizedGuild(mushroomData.activeGuild))
       .arg(Commons.I18n.formatNumber(mushroomData.rain7d, 1))
       .arg(Commons.I18n.formatNumber(mushroomData.rain3d, 1))
       .arg(Commons.I18n.formatNumber(mushroomData.temp))
@@ -221,7 +238,7 @@ BarWidget {
         try {
           var parsed = JSON.parse(raw)
           root.mushroomData = MushroomModel.evaluateConditions(parsed, { latitude: root.latitude })
-          console.log("bk.mushroom updated: score=" + root.mushroomData.score + " level=" + root.mushroomData.level + " outlook=" + root.mushroomData.outlookKey)
+          console.log("bk.mushroom updated: score=" + root.mushroomData.score + " guild=" + root.mushroomData.activeGuild + " level=" + root.mushroomData.level + " outlook=" + root.mushroomData.outlookKey)
           root.syncThemeWithConditions()
         } catch (e) {
           // Keep previous data
@@ -261,6 +278,7 @@ BarWidget {
       ? (strings.t("tooltip.summary")
            .arg(root.localizedLevel(root.mushroomData))
            .arg(Commons.I18n.formatNumber(root.mushroomData.score))
+           .arg(root.localizedGuild(root.mushroomData.activeGuild))
            .arg(Commons.I18n.formatNumber(root.mushroomData.rain7d, 1))
            .arg(Commons.I18n.formatNumber(root.mushroomData.rh))
            .arg(Commons.I18n.formatNumber(root.mushroomData.temp))
@@ -286,7 +304,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(320))
+    contentWidth: popup.fittedContentWidth(Style.space(330))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
     Column {
@@ -312,7 +330,11 @@ BarWidget {
           }
 
           PlainText {
-            text: root.sanitizeText(root.locationName, 64)
+            text: root.mushroomData
+              ? strings.t("popup.activeGuild")
+                  .arg(root.sanitizeText(root.locationName, 64))
+                  .arg(root.localizedGuild(root.mushroomData.activeGuild))
+              : root.sanitizeText(root.locationName, 64)
             font.pixelSize: Style.font.caption
             color: Qt.alpha(Commons.Color.popups.text, 0.7)
             elide: Text.ElideRight
@@ -334,14 +356,85 @@ BarWidget {
         }
       }
 
-      // Outlook banner
-      PlainText {
+      // Active species + Outlook banner
+      Column {
         width: parent.width
         visible: root.mushroomData !== null
-        text: root.localizedOutlook(root.mushroomData)
-        font.pixelSize: Style.font.bodySmall
-        wrapMode: Text.WordWrap
-        color: root.mushroomData && root.mushroomData.alert ? Commons.Color.accent : Commons.Color.popups.text
+        spacing: Style.space(3)
+
+        PlainText {
+          width: parent.width
+          text: root.mushroomData ? root.localizedGuildSpecies(root.mushroomData.activeGuild) : ""
+          font.pixelSize: Style.font.caption
+          color: Qt.alpha(Commons.Color.popups.text, 0.7)
+          wrapMode: Text.WordWrap
+        }
+
+        PlainText {
+          width: parent.width
+          text: root.localizedOutlook(root.mushroomData)
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.WordWrap
+          color: root.mushroomData && root.mushroomData.alert ? Commons.Color.accent : Commons.Color.popups.text
+        }
+      }
+
+      // Seasonal guilds breakdown
+      Column {
+        width: parent.width
+        visible: root.mushroomData && root.mushroomData.guilds !== undefined
+        spacing: Style.space(5)
+
+        Rectangle {
+          width: parent.width
+          height: 1
+          color: Qt.alpha(Commons.Color.popups.border, 0.35)
+        }
+
+        PlainText {
+          text: strings.t("popup.guildsTitle")
+          font.pixelSize: Style.font.caption
+          font.bold: true
+          color: Qt.alpha(Commons.Color.popups.text, 0.75)
+        }
+
+        Row {
+          width: parent.width
+          spacing: Style.space(4)
+
+          Repeater {
+            model: ["autumn", "lateAutumn", "winter"]
+            delegate: Column {
+              required property string modelData
+              width: (column.width - Style.space(8)) / 3
+              spacing: Style.space(2)
+
+              PlainText {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: root.localizedGuild(modelData)
+                font.pixelSize: Style.font.caption
+                font.bold: root.mushroomData && root.mushroomData.activeGuild === modelData
+                color: root.mushroomData && root.mushroomData.activeGuild === modelData
+                  ? Commons.Color.popups.text
+                  : Qt.alpha(Commons.Color.popups.text, 0.65)
+              }
+
+              PlainText {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: root.mushroomData && root.mushroomData.guilds
+                  ? Commons.I18n.formatNumber(root.mushroomData.guilds[modelData])
+                  : "0"
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+                color: root.mushroomData && root.mushroomData.guilds
+                  ? root.scoreAccent(root.mushroomData.guilds[modelData])
+                  : Commons.Color.popups.text
+              }
+            }
+          }
+        }
       }
 
       // Metrics grid
@@ -349,6 +442,12 @@ BarWidget {
         width: parent.width
         visible: root.mushroomData !== null
         spacing: Style.space(4)
+
+        Rectangle {
+          width: parent.width
+          height: 1
+          color: Qt.alpha(Commons.Color.popups.border, 0.35)
+        }
 
         Row {
           width: parent.width

@@ -6,12 +6,13 @@ An Omarchy status bar widget that tracks local weather conditions and alerts you
 
 ## Features
 
-- **Foraging Index (0–100):** Evaluates local weather conditions using:
-  - 🌧️ **Lagged Precipitation & Soil Moisture:** 7-day lag-weighted rainfall (peaking 2–6 days after soaking rain) combined with Open-Meteo soil moisture (`3–9 cm`).
-  - 🌡️ **Soil & Air Temperature + Frost Detection:** Daily mean air temperature, `6 cm` soil temperature, and recent frost-kill penalties (`≤ 0°C` / `≤ -2°C`).
+- **Multi-Guild Foraging Index (0–100):** Tracks three seasonal guilds and highlights whichever is most active:
+  - 🍄 **Autumn:** Chanterelles, porcini, and boletes (warm soil `9–16°C`, frost-sensitive, 7-day lag-weighted rain + `3–9 cm` soil moisture).
+  - 🌲 **Late Autumn:** Funnel chanterelles (*traktkantarell*) and hedgehog mushrooms (cool damp woods `4–11°C`, light-frost tolerant).
+  - ❄️ **Winter:** Velvet shank (*vintersopp*), winter oyster, and wood ear (deadwood fungi triggered by freeze-thaw cycles and damp `1.5–8.5°C` thaws).
   - 💧 **Moisture & Dew Point:** Relative humidity and dew-point spread (`temp - dew`).
-  - 🍂 **Hemisphere-Aware Seasonality:** Automatically adjusts peak autumn season for northern and southern hemispheres.
-  - 📅 **4-Day Forecast Outlook:** Projects upcoming foraging scores, warns before incoming frost, and highlights upcoming rain flushes.
+  - 🌍 **Hemisphere-Aware Seasonality:** Automatically adjusts seasonal windows for northern and southern hemispheres.
+  - 📅 **4-Day Forecast Outlook:** Projects upcoming foraging scores across all guilds, warns before incoming frost, and highlights post-frost winter thaws or rain flushes.
 - **Status Bar Indicator & Popup Card:**
   - Dynamic status pills: `🍄 Prime`, `🍄 Good`, `🍄 Fair`, or `🍄 Low`.
   - Highlights active pill when conditions are favorable.
