@@ -232,26 +232,34 @@ function evaluateGuildsForDay(p) {
   var lateAutumn = scoreLateAutumnGuild(p);
   var winter = scoreWinterGuild(p);
 
-  var activeGuild = "autumn";
-  var bestScore = autumn;
+  var guilds = {
+    autumn: autumn,
+    lateAutumn: lateAutumn,
+    winter: winter
+  };
 
-  if (lateAutumn > bestScore) {
-    bestScore = lateAutumn;
-    activeGuild = "lateAutumn";
+  var ordered = ["autumn", "lateAutumn", "winter"].sort(function(a, b) {
+    return guilds[b] - guilds[a];
+  });
+
+  var activeGuild = ordered[0];
+  var bestScore = guilds[activeGuild];
+
+  // Collect all good/prime guilds (>= 45); if none, fall back to fair (>= 30), else top guild
+  var favorableGuilds = ordered.filter(function(k) { return guilds[k] >= 45; });
+  if (favorableGuilds.length === 0) {
+    favorableGuilds = ordered.filter(function(k) { return guilds[k] >= 30; });
   }
-  if (winter > bestScore) {
-    bestScore = winter;
-    activeGuild = "winter";
+  if (favorableGuilds.length === 0) {
+    favorableGuilds = [activeGuild];
   }
 
   return {
     score: bestScore,
     activeGuild: activeGuild,
-    guilds: {
-      autumn: autumn,
-      lateAutumn: lateAutumn,
-      winter: winter
-    }
+    favorableGuilds: favorableGuilds,
+    orderedGuilds: ordered,
+    guilds: guilds
   };
 }
 
@@ -279,6 +287,8 @@ function evaluateConditions(data, options) {
       label: "🍄 ?",
       alert: false,
       activeGuild: "autumn",
+      favorableGuilds: ["autumn"],
+      orderedGuilds: ["autumn", "lateAutumn", "winter"],
       guilds: { autumn: 0, lateAutumn: 0, winter: 0 },
       rain3d: 0,
       rain7d: 0,
@@ -464,6 +474,8 @@ function evaluateConditions(data, options) {
     label: cls.label,
     alert: cls.alert,
     activeGuild: activeGuild,
+    favorableGuilds: todayEval.favorableGuilds,
+    orderedGuilds: todayEval.orderedGuilds,
     guilds: todayEval.guilds,
     rain3d: rain3d,
     rain7d: rain7d,
